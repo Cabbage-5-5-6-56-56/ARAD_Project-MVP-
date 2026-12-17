@@ -1,56 +1,81 @@
 using UnityEngine;
 
+[RequireComponent(typeof(Rigidbody))]
+[RequireComponent(typeof(CapsuleCollider))]
 public class Playermovement : MonoBehaviour
 {
     [Header("Components")]
-    [HideInInspector]
-    public CharacterController mCharacterController;
-
     public Animator mAnimator;
+    public FixedJoystick mJoystick;
+
+    private Rigidbody rb;
+    private Transform arCamera;
 
     [Header("Movement Settings")]
-    public float mWalkSpeed = 0.5f;
-    public float mRotationSpeed = 12.0f;
+    public float mWalkSpeed = 3f;
+    public float rotationSpeed = 12f;
 
     [Header("Jump Settings")]
-    public float mGravity = -20.0f;
-    public float mJumpHeight = 1.0f;
+    public float mJumpHeight = 1.5f;
+    public float jumpCooldown = 0.8f;
 
-    [Header("Ground Detection")]
-    public LayerMask groundLayer;
-    public float groundCheckDistance = 0.2f;
-    private bool isGrounded;
-
-    [Header("Joystick")]
-    
-    public FixedJoystick mJoystick;
+    private bool canJump = true;
 
     private float hInput;
     private float vInput;
 
-    private Vector3 mVelocity;
+    private Vector3 cameraForward;
+    private Vector3 cameraRight;
+
+    //For the rigidbody as something the player glicth through the map
+    private void Awake()
+    {
+        rb = GetComponent<Rigidbody>();
+
+        rb.useGravity = true;
+        rb.isKinematic = false;
+
+        rb.interpolation = RigidbodyInterpolation.Interpolate;
+        rb.collisionDetectionMode =
+            CollisionDetectionMode.ContinuousDynamic;
+
+        rb.constraints =
+            RigidbodyConstraints.FreezeRotationX |
+            RigidbodyConstraints.FreezeRotationZ;
+    }
 
     private void Start()
     {
-        mCharacterController =
-            GetComponent<CharacterController>();
+        if (mAnimator == null)
+            mAnimator = GetComponentInChildren<Animator>();
 
-        if (mCharacterController == null)
+        if (mJoystick == null)
+            mJoystick = FindFirstObjectByType<FixedJoystick>();
+
+        //Automatically get the AR Camera
+        if (Camera.main != null)
         {
-            Debug.LogError(
-                "CharacterController is missing!"
-            );
+            arCamera = Camera.main.transform;
         }
     }
 
     private void Update()
     {
         HandleInputs();
-        Move();
-        ApplyGravity();
+
+        if (mAnimator != null)
+        {
+            mAnimator.SetFloat("PosX", hInput);
+            mAnimator.SetFloat("PosZ", vInput);
+        }
     }
 
-    public void HandleInputs()
+    private void FixedUpdate()
+    {
+        Move();
+    }
+
+    private void HandleInputs()
     {
         if (mJoystick == null)
         {
@@ -63,103 +88,88 @@ public class Playermovement : MonoBehaviour
         vInput = mJoystick.Vertical;
     }
 
-    
-    public void Move()
+    private void Move()
     {
-        if (mCharacterController == null)
+        if (arCamera == null)
             return;
 
-        Vector3 movement = new Vector3(
-            hInput,
-            0f,
-            vInput
-        );
+        //Get the phone camera's forward and right directions
+        cameraForward = arCamera.forward;
+        cameraRight = arCamera.right;
+
+        //Ignore camera tilt
+        cameraForward.y = 0f;
+        cameraRight.y = 0f;
+
+        cameraForward.Normalize();
+        cameraRight.Normalize();
+
+        //Camera-relative joystick movement
+        Vector3 movement =
+            cameraForward * vInput +
+            cameraRight * hInput;
 
         movement = Vector3.ClampMagnitude(movement, 1f);
 
-        mCharacterController.Move(
-            movement * mWalkSpeed * Time.deltaTime
-        );
+        //Preserve vertical velocity
+        Vector3 velocity = rb.linearVelocity;
 
+        velocity.x = movement.x * mWalkSpeed;
+        velocity.z = movement.z * mWalkSpeed;
+
+        rb.linearVelocity = velocity;
+
+        //Rotate player towards movement direction
         if (movement.sqrMagnitude > 0.01f)
         {
             Quaternion targetRotation =
                 Quaternion.LookRotation(movement);
 
-            transform.rotation = Quaternion.Slerp(
-                transform.rotation,
+            Quaternion newRotation = Quaternion.Slerp(
+                rb.rotation,
                 targetRotation,
-                mRotationSpeed * Time.deltaTime
+                rotationSpeed * Time.fixedDeltaTime
             );
+
+            rb.MoveRotation(newRotation);
         }
-
-        if (mAnimator != null)
-        {
-            mAnimator.SetFloat("PosX", hInput);
-            mAnimator.SetFloat("PosZ", vInput);
-        }
-    }
-
-    private void ApplyGravity()
-    {
-        if (mCharacterController == null)
-            return;
-
-        CheckGround();
-
-        if (isGrounded && mVelocity.y < 0f)
-        {
-            mVelocity.y = -2f;
-        }
-
-        mVelocity.y += mGravity * Time.deltaTime;
-
-        mCharacterController.Move(
-            mVelocity * Time.deltaTime
-        );
     }
 
     public void Jump()
     {
-        if (mCharacterController == null)
+        if (!canJump)
+        {
             return;
+        }
 
-        CheckGround();
+        PerformJump();
 
-        if (!isGrounded)
-            return;
+        canJump = false;
 
-        mVelocity.y = Mathf.Sqrt(
-            mJumpHeight * -2f * mGravity
+        CancelInvoke(nameof(ResetJump));
+        Invoke(nameof(ResetJump), jumpCooldown);
+    }
+
+    private void PerformJump()
+    {
+        float jumpVelocity = Mathf.Sqrt(
+            mJumpHeight * -2f * Physics.gravity.y
         );
+
+        Vector3 velocity = rb.linearVelocity;
+        velocity.y = jumpVelocity;
+
+        rb.linearVelocity = velocity;
 
         if (mAnimator != null)
-        {
             mAnimator.SetTrigger("Jump");
-        }
     }
 
-    private void CheckGround()
+    private void ResetJump()
     {
-        if (mCharacterController == null)
-            return;
-
-        Vector3 origin =
-            transform.position +
-            mCharacterController.center;
-
-        float halfHeight =
-            mCharacterController.height * 0.5f;
-
-        origin.y -= halfHeight;
-
-        isGrounded = Physics.SphereCast(
-            origin + Vector3.up * 0.05f,
-            mCharacterController.radius * 0.8f,
-            Vector3.down,
-            out RaycastHit hit,
-            groundCheckDistance + 0.05f,
-            groundLayer,QueryTriggerInteraction.Ignore
-        );
+        canJump = true;
     }
 }
+
+
+

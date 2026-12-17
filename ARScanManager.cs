@@ -16,8 +16,12 @@ public class ARScanManager : MonoBehaviour
     [SerializeField] private TMP_Text scanButtonText;
     [SerializeField] private TMP_Text scanStatusText;
 
+    [Header("Gameplay UI")]
+    [SerializeField] private GameObject joystickUI;
+    [SerializeField] private GameObject jumpButtonUI;
+
     [Header("Scan Settings")]
-    [SerializeField] private int minimumPlanes = 5; 
+    [SerializeField] private int minimumPlanes = 1;
 
     private readonly List<ARPlane> scannedPlanes =
         new List<ARPlane>();
@@ -47,13 +51,48 @@ public class ARScanManager : MonoBehaviour
             return;
         }
 
+        //Do not detect planes when the game starts
+        planeManager.requestedDetectionMode =
+            PlaneDetectionMode.None;
+
+        planeManager.enabled = false;
+
+        //Initial UI state
+        IsScanning = false;
+        ScanCompleted = false;
+
+        SetGameplayUI(false);
+        SetScanningUI(true);
+
         if (scanButtonText != null)
             scanButtonText.text = "Start Scan";
 
         if (scanStatusText != null)
             scanStatusText.text = "Press Start Scan to begin.";
+
+        Debug.Log("AR scanning is disabled. Waiting for player.");
     }
 
+    private void SetGameplayUI(bool visible)
+    {
+        if (joystickUI != null)
+            joystickUI.SetActive(visible);
+
+        if (jumpButtonUI != null)
+            jumpButtonUI.SetActive(visible);
+    }
+
+    //Make the scan UI visible
+    private void SetScanningUI(bool visible)
+    {
+        if (scanButton != null)
+            scanButton.gameObject.SetActive(visible);
+
+        if (scanStatusText != null)
+            scanStatusText.gameObject.SetActive(visible);
+    }
+
+    //Scaning control
     private void ToggleScanning()
     {
         if (!IsScanning && !ScanCompleted)
@@ -71,27 +110,26 @@ public class ARScanManager : MonoBehaviour
         if (planeManager == null)
             return;
 
+        scannedPlanes.Clear();
+
         if (frozenPlanesRoot != null)
             Destroy(frozenPlanesRoot);
 
-        scannedPlanes.Clear();
+        //Enable AR plane detection only now
+        planeManager.requestedDetectionMode = PlaneDetectionMode.Horizontal | PlaneDetectionMode.Vertical;
 
         planeManager.enabled = true;
 
-        planeManager.requestedDetectionMode =
-            PlaneDetectionMode.Horizontal |
-            PlaneDetectionMode.Vertical;
-
         IsScanning = true;
-        ScanCompleted = false;
 
         if (scanButtonText != null)
-            scanButtonText.text = "Scanning... (Finish Scan)";
+            scanButtonText.text = "Finish Scan";
 
         if (scanStatusText != null)
             scanStatusText.text = "Move your phone to scan the area.";
 
-        Debug.Log("Scanning started!");
+        //Keep gameplay controls hidden
+        SetGameplayUI(false);
     }
 
     private void Update()
@@ -103,21 +141,22 @@ public class ARScanManager : MonoBehaviour
         UpdateScanStatus();
     }
 
+    //So for each plane detected we put it in the array
     private void UpdateDetectedPlanes()
     {
         foreach (ARPlane plane in planeManager.trackables)
         {
-            if (plane.trackingState != TrackingState.Tracking)
+            if (plane == null || plane.trackingState != TrackingState.Tracking)
                 continue;
 
             if (!scannedPlanes.Contains(plane))
             {
                 scannedPlanes.Add(plane);
-                Debug.Log("Detected plane: " + plane.alignment);
             }
         }
     }
 
+    //This take the array and slot them of either vertical or horiznotal plane
     private void UpdateScanStatus()
     {
         int horizontal = 0;
@@ -132,6 +171,7 @@ public class ARScanManager : MonoBehaviour
             if (plane.alignment == PlaneAlignment.HorizontalUp ||
                 plane.alignment == PlaneAlignment.HorizontalDown)
                 horizontal++;
+
             else if (plane.alignment == PlaneAlignment.Vertical)
                 vertical++;
         }
@@ -146,6 +186,7 @@ public class ARScanManager : MonoBehaviour
         }
     }
 
+
     private void FinishScanning()
     {
         UpdateDetectedPlanes();
@@ -156,45 +197,86 @@ public class ARScanManager : MonoBehaviour
         {
             if (plane != null &&
                 plane.trackingState == TrackingState.Tracking)
+            {
                 activePlanes++;
+            }
         }
-
+        //To make player scan more of their surround for a better play area
         if (activePlanes < minimumPlanes)
         {
-            Debug.LogWarning("Not enough planes detected!");
             return;
         }
 
+        //Copy scanned meshes before stopping detection
         FreezeDetectedPlanes();
 
+        //Stop AR plane detection.
         planeManager.requestedDetectionMode =
             PlaneDetectionMode.None;
+
+        planeManager.enabled = false;
 
         IsScanning = false;
         ScanCompleted = true;
 
-        if (worldGenerator != null)
+       //Generate the platforms and player
+    if (worldGenerator != null && frozenPlanesRoot != null)
+    {
+        worldGenerator.GenerateWorld(
+            frozenPlanesRoot.transform
+        );
+
+        //Find the newly generated player
+        Transform generatedWorld =
+            worldGenerator.GetGeneratedWorld();
+
+        if (generatedWorld != null)
         {
-            worldGenerator.GenerateWorld(frozenPlanesRoot.transform);
+            Playermovement playerMovement =
+                generatedWorld.GetComponentInChildren<Playermovement>();
+
+            //Find the Jump button
+            Button jumpButton =
+                jumpButtonUI.GetComponent<Button>();
+
+            if (playerMovement != null && jumpButton != null)
+            {
+                //Remove previous listeners to avoid duplicates buttons
+                jumpButton.onClick.RemoveAllListeners();
+
+                //Connect Jump button to the generated player
+                jumpButton.onClick.AddListener(playerMovement.Jump);
+            }
+        }
+    }
+        //Hide original AR plane visuals
+        foreach (ARPlane plane in planeManager.trackables)
+        {
+            if (plane != null)
+                plane.gameObject.SetActive(false);
         }
 
-        if (scanButtonText != null)
-            scanButtonText.text = "Scan Complete";
+        //Remove temporary frozen plane objects
+        if (frozenPlanesRoot != null)
+        {
+            Destroy(frozenPlanesRoot);
+            frozenPlanesRoot = null;
+        }
 
-        if (scanButton != null)
-            scanButton.interactable = false;
+        //Hide scanning UI
+        SetScanningUI(false);
 
-        if (scanStatusText != null)
-            scanStatusText.text =
-                "Scan Complete!\nSurfaces detected: " + activePlanes;
-
-        Debug.Log("Scanning finished. Plane detection stopped.");
+        //Show gameplay controls
+        SetGameplayUI(true);
     }
 
     private void FreezeDetectedPlanes()
     {
-        frozenPlanesRoot = new GameObject("Frozen Scanned Planes");
+        frozenPlanesRoot =
+            new GameObject("Frozen Scanned Planes");
 
+        int copiedMeshes = 0;
+        //Takes the plane store in the array check if their are horizontal or vetical then copy them using different names
         foreach (ARPlane plane in scannedPlanes)
         {
             if (plane == null ||
@@ -217,49 +299,35 @@ public class ARScanManager : MonoBehaviour
                 if (filter.sharedMesh == null)
                     continue;
 
-                MeshRenderer sourceRenderer =
-                    filter.GetComponent<MeshRenderer>();
-
-                if (sourceRenderer == null)
-                    continue;
-
-                GameObject frozenPlaneObject =
+                GameObject frozenObject =
                     new GameObject(planeName);
 
-                frozenPlaneObject.transform.SetParent(
-                    frozenPlanesRoot.transform
+                frozenObject.transform.SetParent(
+                    frozenPlanesRoot.transform,
+                    false
                 );
 
-                frozenPlaneObject.transform.position =
+                frozenObject.transform.position =
                     filter.transform.position;
 
-                frozenPlaneObject.transform.rotation =
+                frozenObject.transform.rotation =
                     filter.transform.rotation;
 
-                frozenPlaneObject.transform.localScale =
+                frozenObject.transform.localScale =
                     filter.transform.lossyScale;
 
                 MeshFilter newFilter =
-                    frozenPlaneObject.AddComponent<MeshFilter>();
-
-                MeshRenderer newRenderer =
-                    frozenPlaneObject.AddComponent<MeshRenderer>();
+                    frozenObject.AddComponent<MeshFilter>();
 
                 newFilter.sharedMesh =
                     Instantiate(filter.sharedMesh);
 
-                newRenderer.sharedMaterials =
-                    sourceRenderer.sharedMaterials;
-
-                newRenderer.shadowCastingMode =
-                    sourceRenderer.shadowCastingMode;
-
-                newRenderer.receiveShadows =
-                    sourceRenderer.receiveShadows;
+                copiedMeshes++;
             }
 
+            //Hide original plane visuals
             foreach (MeshRenderer renderer in
-                    plane.GetComponentsInChildren<MeshRenderer>())
+                     plane.GetComponentsInChildren<MeshRenderer>())
             {
                 renderer.enabled = false;
             }
