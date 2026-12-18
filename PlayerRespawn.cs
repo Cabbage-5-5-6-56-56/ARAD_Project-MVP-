@@ -14,7 +14,6 @@ public class PlayerFallRespawn : MonoBehaviour
     {
         rb = GetComponent<Rigidbody>();
 
-        //Remember the original starting position
         spawnPosition = transform.position;
         spawnRotation = transform.rotation;
     }
@@ -29,17 +28,12 @@ public class PlayerFallRespawn : MonoBehaviour
 
     public void Respawn()
     {
-        Debug.Log("Player fell! Respawning...");
-
-        //Stop existing movement
         rb.linearVelocity = Vector3.zero;
         rb.angularVelocity = Vector3.zero;
 
-        //Restore original position and rotation
         rb.position = spawnPosition;
         rb.rotation = spawnRotation;
 
-        //Make sure physics updates the new position
         Physics.SyncTransforms();
     }
 }
